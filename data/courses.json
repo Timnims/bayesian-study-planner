@@ -1,0 +1,25 @@
+[
+    {
+        "course_code": "COSC 111",
+        "course_name": "Introduction to Programming",
+        "exam_name": "Final Exam",
+        "exam_date": "2026-12-05",
+        "concepts": [
+            {
+                "name": "Variables and Data Types",
+                "difficulty": "Easy",
+                "mastery": 80
+            },
+            {
+                "name": "Conditionals and Loops",
+                "difficulty": "Hard",
+                "mastery": 75
+            },
+            {
+                "name": "Functions and Methods",
+                "difficulty": "Hard",
+                "mastery": 85
+            }
+        ]
+    }
+]

@@ -1,0 +1,28 @@
+# Python environment
+venv/
+.venv/
+__pycache__/
+*.pyc
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Credentials and secrets
+credentials.json
+token.json
+client_secret*.json
+.env
+.env.*
+.streamlit/secrets.toml
+
+# Private application data
+data/settings.json
+data/assignments.json
+data/assignment_history.json
+data/study_history.json
+
+# Operating system and editor
+.DS_Store
+.vscode/

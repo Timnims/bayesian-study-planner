@@ -1,0 +1,338 @@
+Test Cases - COSC 329 Course Project (Pathfinder)
+
+Test Case 1 - Bayesian Network Structure
+
+Input:
+The model returned by build_model().
+
+Expected result:
+- 10 nodes and 11 directed connections are defined.
+- Readiness depends on the three concept difficulties and Mastery.
+- ExamSuccess depends on Readiness, DaysRemaining, CurrentStress, and StudyAction.
+- FutureStress depends on CurrentStress, DaysRemaining, and StudyAction.
+- All 10 CPTs are defined, every probability is between 0 and 1, and each
+  CPT column sums to 1.
+- model.check_model() returns True.
+
+Purpose:
+Tests the structure, probability tables, and validity of the Bayesian network.
+
+
+Test Case 2 - Bayesian Inference
+
+Input:
+- Concept1Difficulty = Easy
+- Concept2Difficulty = Hard
+- Concept3Difficulty = Hard
+- Mastery = Medium
+- DaysRemaining = Soon
+- CurrentStress = Medium
+
+Expected result:
+- P(Readiness=Poor) = 0.20.
+- P(Readiness=Moderate) = 0.65.
+- P(Readiness=Good) = 0.15.
+- Intensive: P(Pass) = 0.79, P(High Stress) = 0.75.
+- Review: P(Pass) = 0.6685, P(High Stress) = 0.35.
+- Rest: P(Pass) = 0.485, P(High Stress) = 0.12.
+- Missing evidence and invalid states are rejected.
+
+Purpose:
+Tests variable elimination and the predicted outcomes of the three study
+actions using the defined probability tables.
+
+
+Test Case 3 - Expected Utility
+
+Input:
+The predictions from Test Case 2, with a pass reward of 100 and a high stress
+penalty of 35.
+
+Expected result:
+- EU(Intensive) = 52.75.
+- EU(Review) = 54.60.
+- EU(Rest) = 44.30.
+- Selected action = Review.
+- With a stress penalty of 0, the selected action is Intensive.
+- With a stress penalty of 200, the selected action is Rest.
+
+Purpose:
+Tests expected utility calculations and selection of the action with the
+highest expected utility.
+
+
+Test Case 4 - Concept Prioritization and Study Planning
+
+Input:
+- Variables and Data Types: Easy, mastery = 80%.
+- Conditionals and Loops: Hard, mastery = 60%.
+- Functions and Methods: Hard, mastery = 50%.
+- 4 days remaining and Medium stress.
+
+Expected result:
+- Overall mastery = approximately 63.33% (Medium).
+- Exam urgency = Soon.
+- Concept priorities = 20, 60, and 75, respectively.
+- Functions and Methods receives the highest priority.
+- Selected action = Review, with 60 minutes allocated in 15-minute blocks.
+
+Purpose:
+Tests evidence generation, concept prioritization, and allocation of study
+time from the recommended action.
+
+
+Test Case 5 - Data Persistence
+
+Input:
+Save a fictional COSC 111 course to a temporary directory, update its Functions
+and Methods mastery to 75%, and create a new DataService instance.
+
+Expected result:
+- The saved course can be retrieved after creating the new instance.
+- The updated mastery is 75%, and the other concepts are unchanged.
+- Invalid mastery values and exam dates are rejected.
+- Recording a 60-minute session with mastery changing from 50% to 65%
+  stores a mastery change of 15 percentage points.
+- Deleting a course does not remove its study history.
+
+Purpose:
+Tests course storage, mastery updates, validation, and study history.
+
+
+Test Case 6 - Student Simulations
+
+Input:
+Run the struggling, average, and advanced student profiles using seed 42.
+
+Expected result:
+- Struggling student: 2 days, initial action = Intensive.
+- Average student: 4 days, initial action = Review.
+- Advanced student: 3 days, initial action = Rest.
+- Mastery remains between 0% and 100%.
+- Rest does not increase mastery or require study time.
+- Daily mastery and stress carry over to the next day.
+- Running the same profile with the same seed gives the same results.
+
+Purpose:
+Tests student simulations, mastery and stress updates, and reproducibility.
+
+
+Test Case 7 - Canvas Calendar Parsing
+
+Input:
+A fictional iCalendar feed containing an assignment, an all-day lab, a quiz,
+an exam, and a cancelled assignment.
+
+Expected result:
+- Four events are imported with unique identifiers.
+- The cancelled event is ignored.
+- The events are classified as Assignment, Lab, Quiz, and Exam.
+- The course identifier and assignment description are retained.
+- All-day events retain their local date.
+- Events are sorted chronologically.
+
+Purpose:
+Tests calendar parsing, event classification, and extraction of course and
+deadline information.
+
+
+Test Case 8 - Canvas Timezone Conversion
+
+Input:
+An event at 2026-12-04 07:59 UTC, using America/Vancouver.
+
+Expected result:
+- Local time = 2026-12-04 00:59, using the updated UTC-7 timezone rules.
+- The original UTC timestamp is preserved.
+- The resulting datetime includes a timezone offset.
+
+Purpose:
+Tests deadline conversion using the timezone database on the development
+ computer, including the 2026 change to permanent daylight saving time.
+
+
+Test Case 9 - Application Settings
+
+Input:
+Enable Canvas with a fictional webcal feed, change the estimation mode to ai,
+and set the timezone to UTC in a temporary settings directory.
+
+Expected result:
+- The webcal URL is converted to HTTPS.
+- The settings persist after creating a new SettingsService instance.
+- Disabling Canvas retains the saved URL but disables Canvas integration.
+- Disconnecting Canvas removes the saved URL.
+- Invalid URLs, estimation modes, and timezones are rejected.
+
+Purpose:
+Tests settings validation, persistence, and integration preferences.
+
+
+Test Case 10 - Assignment Management
+
+Input:
+Import a fictional assignment, lab, and exam. Give the assignment an estimate
+of 360 minutes and the lab an estimate of 120 minutes. Record 60 minutes of
+work on the assignment.
+
+Expected result:
+- Two assignments are stored; the exam is not imported as an assignment.
+- Assignment remaining workload = 300 minutes.
+- Total remaining workload = 420 minutes (7 hours).
+- Synchronizing the feed again does not create duplicate assignments or
+  reset the saved workload estimates and progress.
+- Completed, excluded, and inactive assignments contribute no remaining work.
+
+Purpose:
+Tests assignment importing, workload tracking, and synchronization.
+
+
+Test Case 11 - Workload-Aware Study Decisions
+
+Input:
+A struggling student with 2 days remaining, Low stress, 480 minutes of
+availability, 270 minutes of homework, and 60 minutes reserved for breaks.
+
+Expected result:
+- Original recommendation = Intensive (300 minutes).
+- Available time for exam study = 150 minutes.
+- Feasible recommendation = Review (60 minutes).
+- Unused time = 90 minutes.
+- If fewer than 60 minutes are available, the selected action is Rest.
+
+Purpose:
+Tests that the planner selects the highest-utility action that fits within
+the available time rather than selecting an infeasible study action.
+
+
+Test Case 12 - Multi-Day Scheduling
+
+Input:
+A struggling student with two days available before the exam. Each day has
+8 hours of availability and a 1-hour break allowance. One assignment requires
+270 minutes and is due at the end of the first day.
+
+Expected result:
+- Total availability = 960 minutes.
+- Total homework = 270 minutes.
+- Total study time = 360 minutes.
+- Total break time = 120 minutes.
+- Total unused time = 210 minutes.
+- Assignments finish before their deadlines and study sessions finish before
+  the exam date.
+- No scheduled activities overlap.
+- Missing estimates and homework that cannot fit are reported.
+
+Purpose:
+Tests multi-day time allocation, deadline constraints, and schedule validation.
+
+
+Test Case 13 - Google Calendar Availability
+
+Input:
+A mocked Google Calendar response with a planning window of 08:00 to 21:00
+and existing commitments from 09:00 to 11:00 and 14:00 to 16:00.
+
+Expected result:
+- Free periods = 08:00-09:00, 11:00-14:00, and 16:00-21:00.
+- Total available time = 540 minutes (9 hours).
+- Overlapping commitments are merged rather than counted twice.
+- Missing or invalid API responses raise an error rather than being treated
+  as free time.
+
+Purpose:
+Tests availability calculations and handling of Google Calendar responses.
+
+
+Test Case 14 - Google Calendar Publishing
+
+Input:
+An approved future study schedule and a mocked Google Calendar connection.
+
+Expected result:
+- Activities are published to a separate Pathfinder calendar.
+- Publishing an identical activity again skips the existing event.
+- Conflicting activities, incomplete schedules, and past events are rejected.
+- Publishing without user approval is rejected.
+- Existing events edited by the user are not overwritten or deleted.
+- Failed publishing requests are reported.
+
+Purpose:
+Tests schedule publishing, duplicate prevention, conflict detection, and
+protection of existing calendar events without making real API requests.
+
+
+Test Case 15 - End-to-End Integration
+
+Input:
+A fictional Canvas assignment requiring 120 minutes, two days with 8 hours
+of availability each, a two-hour Google Calendar commitment on the first day,
+and a struggling student with an exam after the second day.
+
+Expected result:
+- Total availability after calendar commitments = 840 minutes.
+- Total homework = 120 minutes.
+- Total study time = 360 minutes (Review on day 1, Intensive on day 2).
+- Total break time = 120 minutes.
+- Total unused time = 240 minutes.
+- All activities avoid the existing commitment and respect deadlines.
+- The generated schedule can be published through the mocked Google service.
+- Disabling Canvas allows study planning without assignment workloads.
+
+Purpose:
+Tests the complete workflow from Canvas import and Google Calendar availability
+to Bayesian decision-making, scheduling, and publishing.
+
+
+Test Case 16 - Workload Estimation
+
+Input:
+An assignment titled "Assignment 4 [[~10 hours]]", and an assignment with
+no duration hint using a mocked AI response.
+
+Expected result:
+- The explicit duration hint produces an estimate of 600 minutes without
+  calling the AI provider.
+- Without user consent or an API key, an assignment with no hint requires
+  a manual estimate.
+- A valid mocked response returns 270 minutes, a range of 180-360 minutes,
+  and Medium confidence.
+- Negative estimates and inconsistent ranges are rejected.
+- The original assignment data is unchanged.
+
+Purpose:
+Tests local duration extraction, consent requirements, manual fallbacks,
+and validation of mocked AI estimates. Live AI requests are not tested.
+
+
+Test Execution Results
+
+Command: python -m pytest tests/ -v
+
+- test_bayesian_network.py: 13 passed
+- test_inference.py: 18 passed
+- test_utility.py: 24 passed
+- test_study_planner.py: 23 passed
+- test_data_service.py: 18 passed
+- test_simulation.py: 24 passed
+- test_canvas_service.py: 19 passed
+- test_settings_service.py: 22 passed
+- test_assignment_service.py: 26 passed
+- test_scheduler.py: 14 passed
+- test_multi_day_scheduler.py: 24 passed
+- test_calendar_service.py: 26 passed
+- test_calendar_publishing.py: 18 passed
+- test_integration.py: 7 passed
+- test_workload_estimator.py: 12 passed
+
+Tests executed: 288
+Tests passed: 288
+Tests failed: 0
+
+Result: PASS - All tests passed in my virtual environment.
+
+The automated tests use fictional data, temporary directories, and mocked
+external API responses. Canvas and Google Calendar connections were also
+checked manually. The tests verify the implementation of the Bayesian model,
+not the accuracy of its predictions for real students. Live AI workload
+estimation has not yet been fully verified.

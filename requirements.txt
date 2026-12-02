@@ -1,0 +1,23 @@
+# Bayesian inference and numerical computing
+pgmpy
+numpy
+pandas
+
+# Application interface and visualization
+streamlit
+plotly
+
+# Google Calendar integration
+google-api-python-client
+google-auth-httplib2
+google-auth-oauthlib
+
+# Canvas Calendar integration
+icalendar
+requests
+
+# AI workload estimation
+openai
+
+# Automated testing
+pytest

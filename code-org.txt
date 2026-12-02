@@ -1,0 +1,139 @@
+This program is divided into the following Python files.
+
+app.py:
+
+    This file contains the Streamlit interface, including the Dashboard,
+    Courses & Exams, Study Planner, Decision Analysis, Simulation Lab,
+    Assignments, and Settings pages. It connects the user interface to the
+    models and services.
+
+model/bayesian_network.py:
+
+    build_model():
+    This function creates the Bayesian network, defines the conditional
+    probability tables for all ten variables, and validates the model.
+
+model/inference.py:
+
+    StudyInference:
+    This class uses variable elimination to calculate student readiness,
+    exam success, and future stress probabilities for each study action.
+
+model/utility.py:
+
+    calculate_expected_utility():
+    This function calculates the expected utility of a study action using
+    the probability of passing and the probability of high future stress.
+
+    StudyDecisionEngine:
+    This class evaluates Intensive, Review, and Rest, ranks them by their
+    expected utilities, and returns the recommended action.
+
+services/study_planner.py:
+
+    build_evidence() and allocate_study_time():
+    These functions convert the student's mastery, concept difficulty, exam
+    proximity, and stress into Bayesian evidence and allocate study time
+    between concepts based on their priorities.
+
+    StudyPlanner:
+    This class generates a study plan using the Bayesian decision engine
+    and the allocated study times.
+
+services/data_service.py:
+
+    DataService:
+    This class loads and saves courses, updates concept mastery, and records
+    study session history using local JSON files.
+
+simulation/profiles.py:
+
+    get_profile() and get_all_profiles():
+    These functions return the predefined struggling, average, and advanced
+    student profiles used in the simulations.
+
+simulation/simulator.py:
+
+    calculate_mastery_gain():
+    This function calculates simulated mastery improvements based on study
+    duration, concept difficulty, and current mastery.
+
+    StudentSimulator:
+    This class simulates study decisions over several days, updates mastery
+    and stress, and records the results for the Simulation Lab.
+
+services/canvas_service.py:
+
+    CanvasService:
+    This class retrieves and parses Canvas calendar feeds, identifies event
+    categories and courses, and converts deadlines to the selected timezone.
+
+services/settings_service.py:
+
+    SettingsService:
+    This class loads, validates, and saves application settings, including
+    the Canvas connection, workload estimation mode, and timezone.
+
+services/assignment_service.py:
+
+    AssignmentService:
+    This class imports Canvas assignments, stores workload estimates, records
+    time worked, and manages assignment completion and exclusions. It also
+    calculates the remaining workload used by the schedulers.
+
+services/workload_estimator.py:
+
+    WorkloadEstimator:
+    This class extracts workload hints from assignment titles and optionally
+    requests AI-generated estimates with user consent. It falls back to
+    manual estimation when an estimate cannot be generated.
+
+services/scheduler.py:
+
+    calculate_available_study_time() and select_feasible_action():
+    These functions subtract homework and break time from the available
+    time and select the feasible action with the highest expected utility.
+
+    WorkloadAwarePlanner:
+    This class combines the study planner with assignment workloads and
+    available time to generate a single-day study plan.
+
+services/multi_day_scheduler.py:
+
+    create_manual_availability() and create_google_availability():
+    These functions generate available scheduling periods from manually
+    entered hours or Google Calendar availability.
+
+    MultiDayScheduler:
+    This class schedules assignments before their deadlines and allocates
+    study sessions across the available days before an exam.
+
+    validate_schedule():
+    This function checks event durations, overlapping activities, and
+    assignment deadlines in the generated schedule.
+
+services/calendar_service.py:
+
+    GoogleCalendarService:
+    This class handles Google OAuth authentication, retrieves existing
+    calendar commitments, and calculates available scheduling periods.
+
+    get_or_create_pathfinder_calendar() and publish_schedule():
+    These functions create or retrieve the dedicated Pathfinder calendar
+    and publish approved schedules while checking for conflicts and
+    duplicate activities.
+
+data/:
+
+    The JSON files store courses, study history, assignments, and settings.
+    Private configuration and credentials are kept out of version control.
+
+tests/:
+
+    The pytest files check the Bayesian network, inference, utility
+    calculations, study planning, simulations, data persistence, external
+    integrations, scheduling, and calendar publishing. The integration
+    tests check how these components work together.
+
+Keeping the models, services, simulations, interface, and tests separate makes
+the code easier to understand, debug, and test.

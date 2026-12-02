@@ -1,0 +1,18 @@
+AI Usage
+
+I used ChatGPT to help me plan and develop Pathfinder, understand how to apply the concepts from COSC 329, and structure my Python solution.
+
+ChatGPT helped me:
+- figure out how to organize the model, services, simulation, interface, and test files
+- build the Bayesian network and define the conditional probability tables using pgmpy
+- implement variable elimination, expected utility calculations, and study action selection
+- implement concept prioritization, student simulations, and workload-aware scheduling
+- develop the Streamlit interface and improve its layout and usability
+- implement Canvas and Google Calendar integration, including authentication and schedule publishing
+- implement the optional workload estimator and mock its AI responses for testing
+- debug issues with Google authentication, scheduling, profile identifiers, and timezone conversion
+- generate unit tests and integration tests for the application
+
+I verified its help by running the individual modules, checking inference and simulation results, testing the application interface, and testing the Canvas and Google Calendar connections. All 288 automated tests passed in my virtual environment.
+
+I reviewed and tested the generated code as I implemented it. The live AI workload estimation feature has not yet been fully tested, and the Bayesian probabilities are manually defined rather than validated against real student data.
