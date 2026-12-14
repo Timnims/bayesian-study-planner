@@ -1,9 +1,12 @@
 # Pathfinder - Assignment Service Tests
 
 from copy import deepcopy
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
+from streamlit.testing.v1 import AppTest
 
 from services.assignment_service import AssignmentService
 from services.settings_service import SettingsService
@@ -538,3 +541,179 @@ def test_assignment_persistence(populated_service, tmp_path):
     )
 
     assert assignment["manual_minutes"] == 360
+
+
+@pytest.mark.parametrize("field", ["completed", "excluded"])
+def test_bulk_status_round_trip(populated_service, events, field, monkeypatch):
+    """Bulk changes preserve estimates, progress and status through Canvas sync."""
+
+    service = populated_service
+    service.set_manual_estimate("assignment-001", 90)
+    service.record_work("assignment-001", 30)
+    service.set_ai_estimate("lab-001", 45)
+    before = service.load_assignments()
+    save = Mock(wraps=service.save_assignments)
+    monkeypatch.setattr(service, "save_assignments", save)
+    ids = ["assignment-001", "lab-001", "lab-001"]
+    assert service.bulk_update_status(ids, field, True) == 2
+    assert service.bulk_update_status(ids, field, True) == 0
+    save.assert_called_once()
+    service.sync_events(events)
+    assert service.get_workload()["assignment_count"] == 0
+    assert service.bulk_update_status(ids, field, False) == 2
+    assert service.load_assignments() == before
+    assert service.get_workload(mode="ai")["total_minutes"] == 105
+
+
+@pytest.mark.parametrize("ids, field, value", [
+    ([], "completed", True),
+    ("lab-001", "completed", True),
+    (["lab-001"], "manual_override", True),
+    (["lab-001"], "excluded", 1),
+    (["lab-001", "unknown"], "completed", True),
+    (["lab-001", "assignment-001"], "excluded", True),
+])
+def test_invalid_bulk_selection(populated_service, events, ids, field, value):
+    """Reject an invalid batch before changing even one active record."""
+
+    service = populated_service
+    service.sync_events(events[1:])
+    before = service.load_assignments()
+    with pytest.raises(ValueError):
+        service.bulk_update_status(ids, field, value)
+    assert service.load_assignments() == before
+
+
+def test_bulk_preserves_other_status(populated_service):
+    """Completion and exclusion remain independent like the individual controls."""
+
+    service = populated_service
+    service.set_excluded("lab-001")
+    service.bulk_update_status(["lab-001"], "completed", True)
+    assert service.get_assignment("lab-001")["excluded"]
+    assert not service.get_assignment("assignment-001")["completed"]
+    service.bulk_update_status(["lab-001"], "excluded", False)
+    assert service.get_assignment("lab-001")["completed"]
+
+
+@pytest.fixture
+def bulk_app(service, events, monkeypatch):
+    """Open the Assignments page with synthetic deadlines and isolated storage."""
+
+    now = datetime.now(timezone.utc)
+    upcoming = (now + timedelta(days=3)).isoformat()
+    overdue = (now - timedelta(days=3)).isoformat()
+    service.sync_events([
+        dict(events[0], start_datetime=upcoming),
+        dict(events[1], start_datetime=upcoming, course="MATH 100"),
+        dict(events[0], id="past", start_datetime=overdue),
+    ])
+    monkeypatch.setattr("services.assignment_service.AssignmentService", lambda: service)
+    monkeypatch.setattr("services.data_service.DataService", lambda: service.data_service)
+    monkeypatch.setattr(
+        "services.settings_service.SettingsService", lambda: service.settings_service
+    )
+    app = AppTest.from_file(
+        str(Path(__file__).resolve().parents[1] / "app.py"),
+        default_timeout=20,
+    )
+    app.session_state["active_page"] = "Assignments"
+    app.run()
+    assert not app.exception
+    app.toggle(key="bulk_edit").set_value(True).run()
+    assert not app.exception
+    return app
+
+
+def click_action(app, label):
+    """Click a visible bulk control and check that the page rerenders."""
+
+    next(button for button in app.button if button.label == label).click().run()
+    assert not app.exception
+
+
+@pytest.mark.parametrize("action, destination, undo", [
+    ("Mark Complete", "Completed", "Mark Incomplete"),
+    ("Exclude from Planner", "Excluded", "Include in Planner"),
+])
+def test_bulk_actions(bulk_app, service, action, destination, undo):
+    """Select all upcoming items, check the count, then restore them."""
+
+    app = bulk_app
+    assert app.metric[0].value == "3"
+    assert next(button for button in app.button if button.label == action).disabled
+    click_action(app, "Select All")
+    assert sum(row.value for row in app.checkbox) == 2
+    click_action(app, action)
+    assert app.metric[0].value == "1"
+    assert service.get_pending_assignments()[0]["id"] == "past"
+    assert any("2 assignments" in item.value for item in app.success)
+    app.selectbox(key="assignment_filter").select(destination).run()
+    assert not any(row.value for row in app.checkbox)
+    click_action(app, "Select All")
+    click_action(app, undo)
+    assert app.metric[0].value == "3"
+
+
+def test_bulk_selection_scope(bulk_app, service):
+    """Prevent selections leaking across course, status and editor changes."""
+
+    app = bulk_app
+    click_action(app, "Select All")
+    app.selectbox(key="bulk_course").select("MATH 100").run()
+    assert len(app.checkbox) == 1
+    assert not app.checkbox[0].value
+    click_action(app, "Select All")
+    click_action(app, "Clear")
+    assert not app.checkbox[0].value
+    app.checkbox[0].check().run()
+    click_action(app, "Mark Complete")
+    assert service.get_assignment("lab-001")["completed"]
+    assert not service.get_assignment("assignment-001")["completed"]
+    app.selectbox(key="assignment_filter").select("Overdue").run()
+    click_action(app, "Select All")
+    app.toggle(key="bulk_edit").set_value(False).run()
+    assert not app.exception
+    assert app.button(key="complete_past")
+    app.toggle(key="bulk_edit").set_value(True).run()
+    assert not app.checkbox[0].value
+
+
+def test_bulk_last_course_item(bulk_app, service):
+    """An emptied course filter cannot pass a selection to the next course."""
+
+    app = bulk_app
+    app.selectbox(key="bulk_course").select("MATH 100").run()
+    click_action(app, "Select All")
+    click_action(app, "Exclude from Planner")
+    assert not any(row.value for row in app.checkbox)
+    assert app.button(key="bulk_completed_True").disabled
+    assert service.get_assignment("lab-001")["excluded"]
+    assert not service.get_assignment("assignment-001")["excluded"]
+
+
+def test_bulk_failed_save(bulk_app, service, monkeypatch):
+    """Keep the selection available after a failed write without exposing details."""
+
+    app = bulk_app
+    before = service.load_assignments()
+    monkeypatch.setattr(service, "save_assignments", Mock(side_effect=OSError("private")))
+    click_action(app, "Select All")
+    click_action(app, "Mark Complete")
+    assert service.load_assignments() == before
+    assert all(row.value for row in app.checkbox)
+    assert "Could not update" in app.error[0].value
+    assert "private" not in app.error[0].value
+
+
+def test_bulk_single_row(bulk_app, service):
+    """Apply an action to one checkbox even when several rows are displayed."""
+
+    app = bulk_app
+    app.checkbox(key="bulk_assignment_assignment-001").check().run()
+    click_action(app, "Mark Complete")
+    assert service.get_assignment("assignment-001")["completed"]
+    assert not service.get_assignment("lab-001")["completed"]
+    assert app.metric[0].value == "2"
+    assert not app.checkbox[0].value
+    assert any("Marked 1 assignment complete." in item.value for item in app.success)

@@ -1,11 +1,13 @@
 # Pathfinder - End-to-End Integration Tests
 
 from datetime import UTC, datetime, time, timedelta
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 from googleapiclient.errors import HttpError
 from httplib2 import Response
+from streamlit.testing.v1 import AppTest
 
 from services.assignment_service import AssignmentService
 from services.calendar_service import (
@@ -385,3 +387,116 @@ def test_optional_canvas(environment):
         plan["analysis"]["recommended_action"]["action"]
         == "Intensive"
     )
+
+
+@pytest.mark.parametrize("first_difficulty, action, minutes, utility", [
+    ("Easy", "Review", 60, 54.60),
+    ("Hard", "Intensive", 300, 50.05),
+])
+def test_difficulty_to_calendar(environment, first_difficulty, action, minutes, utility):
+    """Change one difficulty and verify the actual outgoing calendar durations."""
+
+    day = environment["start_date"]
+    calendar = environment["calendar"]
+    concepts = [
+        dict(item, mastery=60, difficulty=difficulty)
+        for item, difficulty in zip(
+            environment["concepts"], [first_difficulty, "Hard", "Hard"]
+        )
+    ]
+    availability = create_google_availability(
+        calendar_service=calendar,
+        start_date=day,
+        end_date=day,
+        calendar_ids=["primary"],
+        start_time=time(9),
+        end_time=time(17),
+        timezone_name="UTC",
+    )
+    schedule = MultiDayScheduler(timezone_name="UTC").generate_schedule(
+        course_code="COSC 111",
+        concepts=concepts,
+        exam_date=day + timedelta(days=4),
+        current_stress="Medium",
+        availability=availability,
+        daily_buffer_minutes=60,
+    )
+    plan = schedule["daily_plans"][0]
+    assert plan["available_minutes"] - plan["buffer_minutes"] == 300
+    assert plan["recommended_action"] == action
+    assert plan["expected_utility"] == pytest.approx(utility)
+    assert plan["study_minutes"] == minutes
+    assert validate_schedule(schedule)
+
+    service = calendar.get_service()
+    insert = service.events.return_value.insert
+    insert.assert_not_called()
+    result = publish_schedule(calendar, schedule, approved=True)
+    assert result["success"]
+    published = timedelta()
+    for call in insert.call_args_list:
+        assert call.kwargs["calendarId"] == "demo-pathfinder-calendar"
+        body = call.kwargs["body"]
+        start = datetime.fromisoformat(body["start"]["dateTime"])
+        end = datetime.fromisoformat(body["end"]["dateTime"])
+        assert start.date() == end.date() == day
+        assert end <= environment["busy_start"] or start >= environment["busy_end"]
+        published += end - start
+    assert published == timedelta(minutes=minutes)
+
+
+def test_course_to_recommendation_ui(tmp_path, monkeypatch):
+    """Walk through the one-person demo in a clean Streamlit session."""
+
+    service = AssignmentService(tmp_path)
+    service.settings_service.set_timezone("UTC")
+    monkeypatch.setattr("services.assignment_service.AssignmentService", lambda: service)
+    monkeypatch.setattr("services.data_service.DataService", lambda: service.data_service)
+    monkeypatch.setattr(
+        "services.settings_service.SettingsService", lambda: service.settings_service
+    )
+    app = AppTest.from_file(
+        str(Path(__file__).resolve().parents[1] / "app.py"),
+        default_timeout=30,
+    )
+    app.run()
+    assert not app.exception
+    assert app.metric[0].value == "0"
+    app.button(key="nav_Courses & Exams").click().run()
+    next(v for v in app.text_input if v.label == "Course Code").set_value("TEST 101")
+    next(v for v in app.text_input if v.label == "Course Name").set_value("Demo")
+    app.date_input[0].set_value(datetime.now(UTC).date() + timedelta(days=4))
+    names = ("Variables", "Loops", "Functions")
+    for i, name in enumerate(names):
+        app.text_input(key=f"Add new course_name_{i}").set_value(name)
+        app.slider(key=f"Add new course_mastery_{i}").set_value(60)
+        if i:
+            app.selectbox(key=f"Add new course_difficulty_{i}").select("Hard")
+
+    next(b for b in app.button if b.label == "Save Course").click().run()
+    assert not app.exception
+    assert service.data_service.get_course("TEST 101") is not None
+    app.button(key="nav_Decision Analysis").click().run()
+    assert not app.exception
+    assert any("Short Review" in header.value for header in app.header)
+    app.button(key="nav_Courses & Exams").click().run()
+    app.selectbox[0].select("TEST 101").run()
+    app.selectbox(key="TEST 101_difficulty_0").select("Hard")
+    next(b for b in app.button if b.label == "Save Course").click().run()
+    app.button(key="nav_Decision Analysis").click().run()
+    assert not app.exception
+    assert any("Intensive Study" in header.value for header in app.header)
+    app.button(key="nav_Study Planner").click().run()
+    next(b for b in app.button if b.label == "Generate Study Plan").click().run()
+    assert not app.exception
+    assert app.session_state["daily_plan"]["total_minutes"] == 300
+
+    app.button(key="nav_Simulation Lab").click().run()
+    for profile, action in [
+        ("struggling", "Intensive"), ("average", "Review"), ("advanced", "Rest")
+    ]:
+        app.selectbox[0].select(profile).run()
+        next(b for b in app.button if b.label == "Run Simulation").click().run()
+        assert not app.exception
+        result = app.session_state["simulation_result"]
+        assert result["history"][0]["action"] == action

@@ -3,7 +3,7 @@ This program is divided into the following Python files.
 app.py:
 
     This file contains the Streamlit interface, including the Dashboard,
-    Courses & Exams, Study Planner, Decision Analysis, Simulation Lab,
+    Courses & Exams, Study Planner, Focus Mode, Decision Analysis, Simulation Lab,
     Assignments, and Settings pages. It connects the user interface to the
     models and services.
 
@@ -78,15 +78,21 @@ services/assignment_service.py:
 
     AssignmentService:
     This class imports Canvas assignments, stores workload estimates, records
-    time worked, and manages assignment completion and exclusions. It also
+    time worked, and manages individual and bulk completion and exclusions. It also
     calculates the remaining workload used by the schedulers.
 
 services/workload_estimator.py:
 
     WorkloadEstimator:
     This class extracts workload hints from assignment titles and optionally
-    requests AI-generated estimates with user consent. It falls back to
+    requests Gemini estimates with user consent. It falls back to
     manual estimation when an estimate cannot be generated.
+
+services/focus_timer.py:
+
+    FocusTimer:
+    This class measures study or break time using a monotonic clock. It
+    supports pause, resume and reset within the current Streamlit session.
 
 services/scheduler.py:
 
@@ -126,7 +132,12 @@ services/calendar_service.py:
 data/:
 
     The JSON files store courses, study history, assignments, and settings.
-    Private configuration and credentials are kept out of version control.
+    These files are generated locally and excluded from the submission ZIP.
+
+docs/:
+
+    model_design.md describes the Bayesian model, CPTs, inference and utility.
+    project_report.md presents the controlled comparison, results and discussion.
 
 tests/:
 

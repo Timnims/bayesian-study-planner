@@ -8,6 +8,22 @@ The application uses Bayesian inference and expected utility to recommend person
 
 Pathfinder also integrates with Canvas and Google Calendar to account for academic workloads and existing commitments when generating realistic study schedules.
 
+## Project and bug status
+
+The one-person project implements the Bayesian model, three actions, utility ranking, calendar scheduling and student simulations. The [project report](docs/project_report.md) presents the experiments and discusses the results. The [model design](docs/model_design.md) explains the parameters and queries. See the [code map](code-org.txt), [test cases](test-cases.txt) and [AI usage disclosure](AI-usage.txt) for supporting material.
+
+The automated checks pass on Python 3.13. No blocking defect was reproduced during the isolated test run. pgmpy emits a deprecation warning during import. The main modeling limitation is that exam urgency changes predicted probabilities but shifts every action's utility equally. Calendar and other external API tests use mock responses. Real account access depends on the user's provider configuration.
+
+### Reproduce the key result
+
+After [installation](#installation), try this demonstration without connecting external services.
+
+1. In **Courses & Exams**, create a fictional course with an exam four days from today. Enter Variables, Loops and Functions, each at 60% mastery. Choose Easy, Hard and Hard respectively. Save the course.
+2. In **Decision Analysis**, select the course, Medium stress and the default utility weights of 100 and 35. Expect **Short Review**. In **Study Planner**, generate **Plan Today** with eight available hours and one hour reserved for breaks. With no homework, expect 60 minutes of study.
+3. Change only Variables to Hard and save. Repeat the previous step. Expect **Intensive Study** and 300 minutes. Compare the utilities in the [report](docs/project_report.md).
+4. In **Simulation Lab**, run each student profile with seed 42. The first decisions should be Intensive, Review and Rest for the struggling, average and advanced profiles respectively.
+5. Run `python -m pytest -q tests/test_integration.py -k difficulty_to_calendar` to reproduce both decisions through the Google Calendar client using a simulated busy period and mock event insertion. No account or credentials are needed.
+
 ## Project Motivation
 
 Students often struggle to determine how much time they should spend studying, particularly when balancing multiple assignments, upcoming examinations, and personal commitments.
@@ -26,6 +42,12 @@ Pathfinder addresses this problem by combining probabilistic reasoning with deci
 - Concept prioritization based on difficulty and current mastery.
 - Automatic allocation of study time.
 - Single-day and multi-day study planning.
+
+### Focus Mode
+
+- Start a countdown from a recommended concept or a scheduled study block.
+- Choose a course and concept, study without a course, or take a timed break.
+- Pause, resume, reset or end the timer. The sidebar shows progress on other pages.
 
 ### Student Dashboard
 
@@ -56,7 +78,7 @@ Pathfinder addresses this problem by combining probabilistic reasoning with deci
 - Import assignments, laboratories, quizzes, and project deadlines.
 - Enter manual workload estimates.
 - Track time spent completing assignments.
-- Mark assignments as completed or exclude them from planning.
+- Mark assignments complete or exclude them from planning individually or in bulk.
 - Automatically account for remaining assignment workloads.
 - Extract explicit workload estimates from assignment titles.
 
@@ -204,7 +226,7 @@ The multi-day scheduler also accounts for:
 | Requests | Calendar feed retrieval |
 | Google Calendar API | Calendar availability and event publishing |
 | Google OAuth 2.0 | Google account authentication |
-| OpenAI API | Optional AI-assisted workload estimation |
+| Google Gemini API | Optional AI-assisted workload estimation |
 | pytest | Automated software testing |
 | JSON | Local data persistence |
 
@@ -226,6 +248,7 @@ Pathfinder/
 │   ├── calendar_service.py
 │   ├── canvas_service.py
 │   ├── data_service.py
+│   ├── focus_timer.py
 │   ├── multi_day_scheduler.py
 │   ├── scheduler.py
 │   ├── settings_service.py
@@ -237,8 +260,10 @@ Pathfinder/
 │   ├── profiles.py
 │   └── simulator.py
 │
-├── data/
+├── data/ (created locally on first run)
 ├── docs/
+│   ├── model_design.md
+│   └── project_report.md
 ├── tests/
 ├── .streamlit/
 │   └── config.toml
@@ -258,8 +283,12 @@ The application separates probabilistic reasoning, scheduling, external integrat
 ### Requirements
 
 - Python 3.13 (development and testing version)
-- Git
+- Git for cloning the repository only
 - pip
+
+### Open the submitted code
+
+If using the ZIP, extract it and open a terminal in the Pathfinder folder containing `app.py` and `requirements.txt`. Skip the clone step. The application can start with no data files. Choose **Load fictional demo course** on the empty Dashboard for a quick example, or use the controlled demonstration above.
 
 ### Clone the Repository
 
@@ -271,10 +300,10 @@ cd bayesian-study-planner
 ### Create a Virtual Environment
 
 ```bash
-python3 -m venv venv
+python3.13 -m venv venv
 ```
 
-Activate the virtual environment.
+On Windows, use `py -3.13 -m venv venv`. Activate the virtual environment.
 
 macOS and Linux:
 
@@ -335,7 +364,19 @@ Enter your current stress level, availability, and time reserved for breaks.
 
 Pathfinder will generate a personalized recommendation and allocate study time between course concepts.
 
-### 3. Examine the Recommendation
+When you return from Focus Mode, the planner restores your last course, planning mode and submitted plan in the same session. Changes to course information, the planning date, availability source or assignment workload invalidate the saved plan. Generate the plan again to check for new Google Calendar commitments.
+
+### 3. Start a Focus Session
+
+Open **Focus Mode** from the sidebar. For a study session, choose a course and concept or select **General study**. With no courses saved, the timer defaults to general study. Pick 25, 45 or 60 minutes, or choose **Custom** for a whole number of minutes from 1 to 300. Select **Start Focus**.
+
+To use a recommendation, select **Start Focus** under a concept in **Plan Today**. In **Plan Until Exam**, select a study block below a day's schedule and click **Start Focus**. Either shortcut starts the countdown immediately using the planned duration, even for a future block. It does not move calendar events.
+
+**Pause** stops the clock until you resume. **Reset** restores the original duration and waits for you to start again. **End Session** clears the timer. After a study block finishes, you can start a five-minute break. You can also choose **Break** when setting up a new timer.
+
+The timer stays active as you navigate within Pathfinder. Reloading or closing the browser tab ends the Streamlit session and clears the timer. Completing a countdown does not yet save study history or change mastery.
+
+### 4. Examine the Recommendation
 
 The Decision Analysis page provides additional information about:
 
@@ -345,7 +386,7 @@ The Decision Analysis page provides additional information about:
 - Expected utility.
 - Alternative study actions.
 
-### 4. Run a Student Simulation
+### 5. Run a Student Simulation
 
 The Simulation Lab provides three predefined student profiles:
 
@@ -373,7 +414,14 @@ To connect Canvas:
 8. Select an estimation method.
 9. Click Save & Sync Canvas.
 
-Imported assignments can be managed through the Assignments page.
+#### Managing assignments in bulk
+
+1. Open **Assignments**, choose **Upcoming** or **Overdue**, and turn on **Bulk Edit**.
+2. Optionally filter by course. Check individual rows or click **Select All** to select only the visible assignments. Changing filters clears the selection.
+3. Click **Mark Complete** or **Exclude from Planner**. Pathfinder updates the workload totals immediately.
+4. To reverse a change, select the affected rows under **Completed** or **Excluded** and click **Mark Incomplete** or **Include in Planner**.
+
+Changes are local to Pathfinder. If an assignment is both completed and excluded, reverse both statuses to return it to planning. Bulk actions preserve estimates and time worked. Turn off **Bulk Edit** to edit individual workloads.
 
 Manual workload estimates are currently the recommended estimation method.
 
@@ -425,9 +473,18 @@ The service supports:
 - Manual estimation fallbacks.
 - Explicit consent before sending assignment content externally.
 
-An OpenAI API key is required for external AI-generated estimates.
+Pathfinder defaults to `gemini-3.1-flash-lite`. Google lists this model on its [free tier](https://ai.google.dev/gemini-api/docs/pricing). Use a free-tier project to avoid charges. Pathfinder cannot enforce your project's billing tier.
 
-The estimation service has been tested using mocked API responses. Live AI integration and estimation accuracy have not yet been fully verified.
+1. In Settings, enable Canvas Sync, select **AI-assisted** and save your changes.
+2. Under **AI Workload Estimation**, enter a Gemini API key in the masked field or set `GEMINI_API_KEY` in your environment before starting Streamlit. A manually entered key stays in memory across pages for this session only. Clear the field to forget it. Never commit a key to the repository.
+3. Review outstanding assignments, including overdue work and assignments due in the next 30 days. Only authorize Gemini if all eligible content is safe to share.
+4. Select **Generate Workload Estimates**. Without consent or a key, Pathfinder still extracts explicit duration hints locally.
+
+With consent, Pathfinder sends the assignment title, category and cleaned description to Gemini when no duration hint is available. Existing automatic estimates and manual overrides are skipped. Under [Google's unpaid service terms](https://ai.google.dev/gemini-api/terms), submissions may be used to improve products and reviewed by people. Do not submit sensitive, confidential or personal information.
+
+Gemini consent resets when you change the key or return to Settings. If access is denied, the connection fails or Gemini returns a [quota error](https://ai.google.dev/gemini-api/docs/rate-limits), Pathfinder stops external requests for that batch and continues processing local hints. Follow the on-screen guidance and retry or enter durations manually. To override the default model, set `PATHFINDER_AI_MODEL` to a compatible Gemini model after checking its pricing. Remove any previous provider's model override.
+
+A manual test with the live Gemini API generated two workload estimates. Automated tests use synthetic data and mocked responses, including checks for consent, manual fallback and the remaining assignment count.
 
 ## Testing
 
@@ -447,26 +504,27 @@ python -m pytest tests/ -q
 
 ### Test Results
 
-The current development version successfully passed all 288 automated tests.
+All 353 automated tests passed in a clean Python 3.13 environment. The [test suite](tests/) contains the synthetic inputs and assertions. The [test guide](test-cases.txt) lists acceptance criteria and expected results. These checks measure implementation correctness. No dataset of student outcomes was used to measure predictive accuracy.
 
 | Test Suite | Passed Tests |
 |---|---:|
 | Bayesian Network | 13 |
-| Bayesian Inference | 18 |
+| Bayesian Inference | 19 |
 | Expected Utility | 24 |
 | Study Planner | 23 |
 | Data Service | 18 |
 | Student Simulation | 24 |
 | Canvas Service | 19 |
 | Settings Service | 22 |
-| Assignment Service | 26 |
+| Assignment Service and Bulk Editing | 41 |
 | Workload-Aware Scheduler | 14 |
 | Multi-Day Scheduler | 24 |
 | Google Calendar Service | 26 |
 | Calendar Publishing | 18 |
-| End-to-End Integration | 7 |
-| Workload Estimator | 12 |
-| **Total** | **288** |
+| End-to-End Integration | 10 |
+| Workload Estimator | 32 |
+| Focus Mode and Planner Navigation | 26 |
+| **Total** | **353** |
 
 The automated tests cover:
 
@@ -493,7 +551,7 @@ Pathfinder stores application information locally using JSON files.
 
 Google Calendar authorization tokens, Canvas calendar feed URLs, and API credentials should remain private.
 
-Sensitive configuration files are excluded from version control through `.gitignore`.
+The ignore rules cover local data and sensitive configuration. Git continues tracking files added before an ignore rule was created. Check tracked files separately before sharing a repository.
 
 The following files must not be committed:
 
@@ -503,6 +561,8 @@ token.json
 data/settings.json
 data/assignments.json
 data/assignment_history.json
+data/courses.json
+data/study_history.json
 .env
 .streamlit/secrets.toml
 ```
@@ -525,7 +585,7 @@ Existing personal calendar events are not automatically modified or deleted.
 - Canvas assignment completion information requires manual management.
 - Google Calendar availability currently focuses on the primary calendar.
 - Previously published schedules are not automatically replaced.
-- Live AI workload estimation has not been fully tested.
+- Gemini workload estimates have not been formally evaluated against actual completion times.
 
 ## Future Improvements
 
@@ -535,9 +595,7 @@ Potential improvements include:
 - Empirical calibration of probability distributions.
 - Support for courses containing more than three concepts.
 - Simultaneous planning for multiple examinations.
-- Focus Mode with interactive study timers.
 - Study session tracking and mastery updates.
-- Bulk assignment management.
 - Provisional schedule publishing.
 - Multi-calendar availability selection.
 - Improved AI-assisted workload estimation.

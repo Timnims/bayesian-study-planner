@@ -17,6 +17,7 @@ from model.utility import StudyDecisionEngine
 from services.assignment_service import AssignmentService
 from services.calendar_service import publish_schedule
 from services.data_service import DataService
+from services.focus_timer import FocusTimer, format_countdown
 from services.multi_day_scheduler import (
     MultiDayScheduler,
     create_google_availability,
@@ -374,6 +375,21 @@ def display_schedule_publishing(schedule):
             )
 
 
+def remembered_selectbox(label, options, key, help_text=None):
+    """Restore the last choice after navigation if it is still available."""
+
+    previous = st.session_state.get(f"last_{key}")
+    selected = st.selectbox(
+        label,
+        options,
+        index=options.index(previous) if previous in options else 0,
+        key=key,
+        help=help_text,
+    )
+    st.session_state[f"last_{key}"] = selected
+    return selected
+
+
 # Select manual or Google Calendar availability
 def select_availability_source(key):
 
@@ -387,11 +403,11 @@ def select_availability_source(key):
         else ["Manual"]
     )
 
-    source = st.selectbox(
+    source = remembered_selectbox(
         "Availability Source",
         options,
         key=key,
-        help=(
+        help_text=(
             "Google Calendar uses your existing commitments. "
             "Manual allows you to enter your own availability."
         ),
@@ -638,7 +654,7 @@ def select_course(key, upcoming_only=False):
         for course in courses
     ]
 
-    selected_code = st.selectbox(
+    selected_code = remembered_selectbox(
         "Select course",
         course_codes,
         key=key,
@@ -1163,6 +1179,25 @@ def courses_page():
 # ---------------------------------------------------------
 
 
+STRESS_LEVELS = ["Low", "Medium", "High"]
+
+
+def current_planning_context(course, source):
+    """Invalidate saved plans when the course, date or workload changes."""
+
+    return (
+        course,
+        source,
+        TODAY.isoformat(),
+        settings["timezone"],
+        settings["canvas_enabled"],
+        settings["estimation_mode"],
+        assignment_service.load_assignments()
+        if settings["canvas_enabled"]
+        else [],
+    )
+
+
 def single_day_planner(course):
 
     st.subheader("Today's Study Plan")
@@ -1170,6 +1205,13 @@ def single_day_planner(course):
     source = select_availability_source(
         "daily_availability_source"
     )
+
+    context = current_planning_context(course, source)
+    if st.session_state.get("daily_context") != context:
+        st.session_state.pop("daily_plan", None)
+        st.session_state.pop("daily_inputs", None)
+
+    inputs = st.session_state.get("daily_inputs", {})
 
     with st.form("daily_planner_form"):
 
@@ -1179,12 +1221,12 @@ def single_day_planner(course):
 
             start_time = left.time_input(
                 "Available From",
-                value=time(8, 0),
+                value=inputs.get("start_time", time(8, 0)),
             )
 
             end_time = right.time_input(
                 "Available Until",
-                value=time(21, 0),
+                value=inputs.get("end_time", time(21, 0)),
             )
 
         else:
@@ -1193,7 +1235,7 @@ def single_day_planner(course):
                 "Available hours today",
                 min_value=0.0,
                 max_value=24.0,
-                value=8.0,
+                value=inputs.get("available_hours", 8.0),
                 step=0.5,
             )
 
@@ -1201,15 +1243,15 @@ def single_day_planner(course):
 
         stress = left.selectbox(
             "How stressed are you?",
-            ["Low", "Medium", "High"],
-            index=1,
+            STRESS_LEVELS,
+            index=STRESS_LEVELS.index(inputs.get("stress", "Medium")),
         )
 
         buffer_hours = right.number_input(
             "Time reserved for breaks (hours)",
             min_value=0.0,
             max_value=24.0,
-            value=1.0,
+            value=inputs.get("buffer_hours", 1.0),
             step=0.25,
         )
 
@@ -1218,61 +1260,54 @@ def single_day_planner(course):
             type="primary",
         )
 
-    if not submitted:
+    if submitted:
+        st.session_state.pop("daily_plan", None)
+        inputs = {"stress": stress, "buffer_hours": buffer_hours}
+
+        try:
+            if source == "Google Calendar":
+                inputs.update(start_time=start_time, end_time=end_time)
+                with st.spinner("Checking calendar availability..."):
+                    availability = get_planning_availability(
+                        source=source,
+                        start_date=TODAY,
+                        end_date=TODAY,
+                        start_time=start_time,
+                        end_time=end_time,
+                    )
+                available_minutes = availability[0]["total_available_minutes"]
+            else:
+                inputs["available_hours"] = available_hours
+                available_minutes = round(available_hours * 60)
+
+            plan = WorkloadAwarePlanner().generate_from_assignments(
+                course_code=course["course_code"],
+                concepts=course["concepts"],
+                days_remaining=get_days_remaining(course),
+                current_stress=stress,
+                available_minutes=available_minutes,
+                assignment_service=assignment_service,
+                buffer_minutes=round(buffer_hours * 60),
+                on_date=TODAY,
+            )
+        except (ValueError, RuntimeError) as error:
+            st.error(str(error))
+            return
+
+        st.session_state["daily_context"] = context
+        st.session_state["daily_inputs"] = inputs
+        st.session_state["daily_plan"] = plan
+
+    plan = st.session_state.get("daily_plan")
+    if plan is None:
         return
 
-    # Determine available study time
-    try:
-
-        if source == "Google Calendar":
-
-            with st.spinner(
-                "Checking calendar availability..."
-            ):
-
-                availability = get_planning_availability(
-                    source=source,
-                    start_date=TODAY,
-                    end_date=TODAY,
-                    start_time=start_time,
-                    end_time=end_time,
-)
-
-            available_minutes = availability[0][
-                "total_available_minutes"
-            ]
-
-            st.caption(
-                "Google Calendar found "
-                f"{format_duration(available_minutes)} "
-                "of remaining availability today."
-            )
-
-        else:
-
-            available_minutes = round(
-                available_hours * 60
-            )
-
-        planner = WorkloadAwarePlanner()
-
-        plan = planner.generate_from_assignments(
-            course_code=course["course_code"],
-            concepts=course["concepts"],
-            days_remaining=get_days_remaining(course),
-            current_stress=stress,
-            available_minutes=available_minutes,
-            assignment_service=assignment_service,
-            buffer_minutes=round(buffer_hours * 60),
-            on_date=TODAY,
+    if source == "Google Calendar":
+        available = format_duration(plan["time_budget"]["available_minutes"])
+        st.caption(
+            f"Google Calendar showed {available} available when this plan "
+            "was generated. Generate it again to refresh availability."
         )
-
-    except (ValueError, RuntimeError) as error:
-
-        st.error(str(error))
-
-        return
-
 
     st.subheader("Your Study Plan")
 
@@ -1403,6 +1438,10 @@ def single_day_planner(course):
                     / plan["total_minutes"]
                 )
 
+                planned_focus_button(
+                    course["course_code"], block, f"daily_focus_{index}"
+                )
+
         st.markdown(
             f"**Total study time: {study_duration}**"
         )
@@ -1444,22 +1483,29 @@ def multi_day_planner(course):
 
     latest_date = exam_date - timedelta(days=1)
 
+    planning_context = current_planning_context(course, source)
+    if st.session_state.get("multi_day_context") != planning_context:
+        st.session_state.pop("multi_day_inputs", None)
+        st.session_state.pop("multi_day_schedule", None)
+        st.session_state.pop("multi_day_publish_result", None)
+
+    inputs = st.session_state.get("multi_day_inputs", {})
+
     with st.form("multi_day_planner_form"):
 
         left, right = st.columns(2)
 
         start_date = left.date_input(
             "Schedule Start Date",
-            value=TODAY,
+            value=inputs.get("start_date", TODAY),
             min_value=TODAY,
             max_value=latest_date,
         )
 
         end_date = right.date_input(
             "Schedule End Date",
-            value=min(
-                TODAY + timedelta(days=6),
-                latest_date,
+            value=inputs.get(
+                "end_date", min(TODAY + timedelta(days=6), latest_date)
             ),
             min_value=TODAY,
             max_value=latest_date,
@@ -1467,25 +1513,25 @@ def multi_day_planner(course):
 
         start_time = left.time_input(
             "Daily Start Time",
-            value=time(9, 0),
+            value=inputs.get("start_time", time(9, 0)),
         )
 
         end_time = right.time_input(
             "Daily End Time",
-            value=time(17, 0),
+            value=inputs.get("end_time", time(17, 0)),
         )
 
         stress = left.selectbox(
             "How stressed are you?",
-            ["Low", "Medium", "High"],
-            index=1,
+            STRESS_LEVELS,
+            index=STRESS_LEVELS.index(inputs.get("stress", "Medium")),
         )
 
         buffer_minutes = right.number_input(
             "Time reserved for breaks (minutes)",
             min_value=0,
             max_value=240,
-            value=60,
+            value=inputs.get("buffer_minutes", 60),
             step=15,
         )
 
@@ -1493,19 +1539,6 @@ def multi_day_planner(course):
             "Generate Schedule",
             type="primary",
         )
-
-    # Identify the current planning context
-    planning_context = (
-        course,
-        source,
-        TODAY.isoformat(),
-        settings["timezone"],
-        settings["canvas_enabled"],
-        settings["estimation_mode"],
-        assignment_service.load_assignments()
-        if settings["canvas_enabled"]
-        else [],
-    )
 
     # Generate a new schedule when requested
     if submitted:
@@ -1568,26 +1601,21 @@ def multi_day_planner(course):
             # Retain the generated schedule
             st.session_state["multi_day_schedule"] = schedule
 
-            st.session_state["multi_day_context"] = (
-                planning_context
-            )
+            st.session_state["multi_day_context"] = planning_context
+            st.session_state["multi_day_inputs"] = {
+                "start_date": start_date,
+                "end_date": end_date,
+                "start_time": start_time,
+                "end_time": end_time,
+                "stress": stress,
+                "buffer_minutes": buffer_minutes,
+            }
 
         except (ValueError, RuntimeError) as error:
 
             st.error(str(error))
 
             return
-
-    # Prevent reuse of outdated schedules
-    if (
-        st.session_state.get("multi_day_context")
-        != planning_context
-    ):
-
-        st.session_state.pop("multi_day_schedule", None)
-        st.session_state.pop("multi_day_publish_result", None)
-
-        return
 
     # Retrieve the most recently generated schedule
     schedule = st.session_state.get(
@@ -1772,6 +1800,21 @@ def multi_day_planner(course):
                     width="stretch",
                 )
 
+                study_events = [
+                    event for event in day["events"]
+                    if event["event_type"] == "Study"
+                ]
+                if study_events:
+                    event = st.selectbox(
+                        "Study block",
+                        study_events,
+                        format_func=study_block_label,
+                        key=f"focus_block_{day['date']}",
+                    )
+                    planned_focus_button(
+                        course["course_code"], event, f"start_focus_{day['date']}"
+                    )
+
             else:
 
                 st.info(
@@ -1829,7 +1872,7 @@ def study_planner_page():
     )
 
     # Select the type of study plan
-    mode = st.selectbox(
+    mode = remembered_selectbox(
         "What would you like to plan?",
         [
             "Plan Today",
@@ -2923,8 +2966,323 @@ def simulation_page():
 
 
 # ---------------------------------------------------------
+# Focus Mode
+# ---------------------------------------------------------
+
+
+def study_block_label(event):
+    """Distinguish scheduled blocks of the same concept by start time."""
+
+    start = datetime.fromisoformat(event["start"])
+    duration = format_duration(event["duration_minutes"])
+    return f"{start:%H:%M} · {event['concept']} · {duration}"
+
+
+def start_focus(timer):
+    """Keep a single countdown across page changes in this Streamlit session."""
+
+    timer.start()
+    st.session_state["focus_timer"] = timer
+    navigate_to("Focus Mode")
+
+
+def planned_focus_button(course_code, block, key):
+    """Start the selected block now without overwriting an unfinished timer."""
+
+    current = st.session_state.get("focus_timer")
+    if current is not None and current.status != "Complete":
+        st.button(
+            "Return to Focus Mode",
+            key=key,
+            on_click=navigate_to,
+            args=("Focus Mode",),
+        )
+        return
+
+    timer = FocusTimer(block["duration_minutes"], course_code, block["concept"])
+    st.button(
+        "Start Focus",
+        key=key,
+        icon=":material/timer:",
+        on_click=start_focus,
+        args=(timer,),
+    )
+
+
+def display_countdown(timer):
+    """Render the clock and progress from the same sample of remaining time."""
+
+    seconds = timer.remaining_seconds
+    st.markdown(
+        '<div style="text-align:center;font-size:clamp(3rem,10vw,6rem);'
+        'font-weight:650;font-variant-numeric:tabular-nums;line-height:1.4">'
+        f'{format_countdown(seconds)}</div>',
+        unsafe_allow_html=True,
+    )
+    st.progress(1 - seconds / timer.total_seconds)
+
+
+@st.fragment(run_every=1)
+def running_countdown(timer):
+    """Refresh just the clock while running and switch controls at zero."""
+
+    if timer.remaining_seconds == 0:
+        st.rerun()
+    display_countdown(timer)
+
+
+def sidebar_timer(timer):
+    """Show a compact reminder without rerunning another page at completion."""
+
+    label = "Break" if timer.is_break else "Focus"
+    remaining = timer.remaining_seconds
+    if remaining == 0:
+        st.success(f"{label} complete.")
+    else:
+        st.caption(f"{label} · {timer.status}")
+        st.markdown(f"**:blue[{format_countdown(remaining)}]**")
+        st.progress(1 - remaining / timer.total_seconds)
+
+
+live_sidebar_timer = st.fragment(run_every=1)(sidebar_timer)
+
+
+def focus_setup():
+    """Choose a study topic or take a timed break."""
+
+    is_break = st.radio(
+        "Session type", ["Study", "Break"], horizontal=True, key="focus_type"
+    ) == "Break"
+
+    code = None
+    concept = None
+    if not is_break:
+        courses = {course["course_code"]: course for course in get_courses()}
+        if courses:
+            left, right = st.columns(2)
+            code = left.selectbox(
+                "Course",
+                [*courses, None],
+                format_func=lambda name: name or "General study",
+                key="focus_course",
+            )
+            if code:
+                concept = right.selectbox(
+                    "Concept",
+                    [item["name"] for item in courses[code]["concepts"]],
+                    key=f"focus_concept_{code}",
+                )
+
+    presets = [5, 10, 15] if is_break else [25, 45, 60]
+    duration = st.radio(
+        "Duration",
+        [*(f"{minutes} min" for minutes in presets), "Custom"],
+        horizontal=True,
+        key="break_duration" if is_break else "study_duration",
+    )
+    if duration == "Custom":
+        minutes = st.number_input(
+            "Duration in minutes",
+            min_value=1,
+            max_value=300,
+            value=presets[0],
+            key="custom_break" if is_break else "custom_study",
+        )
+    else:
+        minutes = int(duration.split()[0])
+
+    timer = FocusTimer(minutes, code, concept, is_break)
+    display_countdown(timer)
+    st.button(
+        "Start Break" if is_break else "Start Focus",
+        icon=":material/play_arrow:",
+        key="focus_start",
+        type="primary",
+        width="stretch",
+        on_click=start_focus,
+        args=(timer,),
+    )
+
+
+def focus_mode_page():
+    """Show the session controls without writing history or changing mastery."""
+
+    page_heading(
+        "Focus Mode",
+        "Choose a study block or take a timed break.",
+    )
+    timer = st.session_state.get("focus_timer")
+    with st.container(border=True):
+        if timer is None:
+            focus_setup()
+        else:
+            status = timer.status
+            label = "Break" if timer.is_break else "General study"
+            if timer.course_code:
+                label = f"{timer.course_code} · {timer.concept}"
+            st.subheader(label)
+            st.caption(f"{status} · {format_duration(timer.duration_minutes)}")
+
+            if status == "Running":
+                running_countdown(timer)
+            else:
+                display_countdown(timer)
+
+            if status == "Complete":
+                st.success("Break complete." if timer.is_break else "Study block complete.")
+                if not timer.is_break:
+                    st.button(
+                        "Take a 5-minute break",
+                        icon=":material/coffee:",
+                        type="primary",
+                        width="stretch",
+                        on_click=start_focus,
+                        args=(FocusTimer(5, is_break=True),),
+                    )
+            else:
+                running = status == "Running"
+                st.button(
+                    {"Ready": "Start", "Running": "Pause", "Paused": "Resume"}[status],
+                    icon=":material/pause:" if running else ":material/play_arrow:",
+                    key="focus_play_pause",
+                    type="primary",
+                    width="stretch",
+                    on_click=timer.pause if running else timer.start,
+                )
+
+            reset, end = st.columns(2)
+            reset.button(
+                "Reset",
+                icon=":material/restart_alt:",
+                width="stretch",
+                key="focus_reset",
+                on_click=timer.reset,
+                disabled=status == "Ready",
+            )
+            end.button(
+                "New Timer" if status == "Complete" else "End Session",
+                width="stretch",
+                key="focus_end",
+                on_click=st.session_state.pop,
+                args=("focus_timer", None),
+            )
+
+    st.caption(
+        "You can switch pages while the timer runs. Reloading the browser "
+        "or closing this tab ends the timer."
+    )
+
+
+# ---------------------------------------------------------
 # Assignment Management
 # ---------------------------------------------------------
+
+
+def clear_assignment_selection():
+    """Discard checkbox selections when the visible assignment group changes."""
+
+    for key in list(st.session_state):
+        if key.startswith("bulk_assignment_"):
+            del st.session_state[key]
+
+
+def apply_assignment_status(selected, field, value):
+    """Save the selected status before Streamlit refreshes the workload metrics."""
+
+    try:
+        changed = assignment_service.bulk_update_status(selected, field, value)
+    except (ValueError, OSError):
+        st.session_state["bulk_error"] = (
+            "Could not update the selection. Refresh the list and try again."
+        )
+        return
+
+    clear_assignment_selection()
+    noun = "assignment" if changed == 1 else "assignments"
+    count = f"{changed} {noun}"
+    if field == "completed":
+        status = "complete" if value else "incomplete"
+        message = f"Marked {count} {status}."
+    elif value:
+        message = f"Excluded {count} from planning."
+    else:
+        message = f"Included {count} in planning."
+
+    st.session_state["bulk_notice"] = message
+
+
+def bulk_assignment_editor(assignments, filter_mode):
+    """Select active assignments within one status and optional course filter."""
+
+    course = st.selectbox(
+        "Course",
+        [None, *sorted({item["course"] for item in assignments})],
+        format_func=lambda name: "All courses" if name is None else name,
+        key="bulk_course",
+        on_change=clear_assignment_selection,
+    )
+
+    visible = [
+        item for item in assignments
+        if course is None or item["course"] == course
+    ]
+
+    def select_all():
+        """Select only the rows currently displayed."""
+
+        for item in visible:
+            st.session_state[f"bulk_assignment_{item['id']}"] = True
+
+    with st.container(border=True):
+        summary, select, clear = st.columns([3, 1, 1], vertical_alignment="center")
+        select.button("Select All", on_click=select_all, width="stretch")
+        clear.button("Clear", on_click=clear_assignment_selection, width="stretch")
+        actions = st.container()
+        st.divider()
+
+        selected = []
+
+        for item in visible:
+            deadline = datetime.fromisoformat(item["due_datetime"]).astimezone(
+                local_timezone
+            )
+            row, due = st.columns([3, 1], vertical_alignment="center")
+            if row.checkbox(
+                f"{item['course']} · {item['title']}",
+                key=f"bulk_assignment_{item['id']}",
+            ):
+                selected.append(item["id"])
+
+            due_text = f"Due {deadline:%b %d, %Y}"
+            if not item["all_day"]:
+                due_text += f" at {deadline:%I:%M %p}"
+            if item["completed"] and item["excluded"]:
+                due_text += " · Completed and excluded"
+            due.caption(due_text)
+
+        summary.markdown(f"**{len(selected)} of {len(visible)} selected**")
+
+        if filter_mode == "Completed":
+            options = [("Mark Incomplete", "completed", False)]
+        elif filter_mode == "Excluded":
+            options = [("Include in Planner", "excluded", False)]
+        else:
+            options = [
+                ("Mark Complete", "completed", True),
+                ("Exclude from Planner", "excluded", True),
+            ]
+
+        columns = actions.columns(len(options))
+        for index, (label, field, value) in enumerate(options):
+            columns[index].button(
+                label,
+                key=f"bulk_{field}_{value}",
+                disabled=not selected,
+                type="primary" if index == 0 else "secondary",
+                width="stretch",
+                on_click=apply_assignment_status,
+                args=(selected, field, value),
+            )
 
 
 def assignments_page():
@@ -2973,6 +3331,7 @@ def assignments_page():
             with st.spinner("Importing assignments..."):
 
                 result = assignment_service.sync_from_canvas()
+                clear_assignment_selection()
 
             st.success(
                 f"{result['imported']} new assignments imported. "
@@ -3028,7 +3387,8 @@ def assignments_page():
     st.divider()
 
     # Filter the assignment collection
-    filter_mode = st.selectbox(
+    filters, controls = st.columns([3, 1], vertical_alignment="bottom")
+    filter_mode = filters.selectbox(
         "Show Assignments",
         [
             "Upcoming",
@@ -3036,7 +3396,21 @@ def assignments_page():
             "Completed",
             "Excluded",
         ],
+        key="assignment_filter",
+        on_change=clear_assignment_selection,
     )
+
+    bulk_edit = controls.toggle(
+        "Bulk Edit",
+        key="bulk_edit",
+        on_change=clear_assignment_selection,
+    )
+
+    if notice := st.session_state.pop("bulk_notice", None):
+        st.success(notice)
+
+    if error := st.session_state.pop("bulk_error", None):
+        st.error(error)
 
     visible_assignments = []
 
@@ -3087,6 +3461,10 @@ def assignments_page():
             f"No {filter_mode.lower()} assignments."
         )
 
+        return
+
+    if bulk_edit:
+        bulk_assignment_editor(visible_assignments, filter_mode)
         return
 
     # Display individual assignments
@@ -3351,12 +3729,73 @@ def assignments_page():
 # ---------------------------------------------------------
 
 
+def display_estimation_results(results, estimator, allow_external):
+    """Show saved estimates and explain how to handle remaining assignments."""
+
+    successful = sum(
+        result["estimated_minutes"] is not None
+        for result in results
+    )
+    remaining = len(results) - successful
+
+    if successful:
+        noun = "estimate" if successful == 1 else "estimates"
+        st.success(f"{successful} workload {noun} generated.")
+
+    if estimator.rate_limited:
+        st.warning(
+            "Gemini quota reached. Local duration hints were still "
+            "processed. Try again later or enter durations manually."
+        )
+    elif estimator.provider_error:
+        st.warning(
+            f"{estimator.provider_error} Local duration hints were still processed."
+        )
+    elif remaining and not allow_external:
+        action = (
+            "Allow Gemini to analyze assignment content"
+            if estimator.is_ai_available()
+            else "Enter a Gemini API key and allow assignment analysis"
+        )
+        st.info(
+            "No duration hints were found for the remaining assignments. "
+            f"{action} to use AI estimates, or enter durations manually."
+        )
+    elif remaining:
+        subject = (
+            "1 assignment still needs"
+            if remaining == 1
+            else f"{remaining} assignments still need"
+        )
+        st.warning(f"{subject} a manual estimate.")
+
+    rows = []
+
+    for result in results:
+        minutes = result["estimated_minutes"]
+        rows.append({
+            "Assignment": result["title"],
+            "Estimated Workload": (
+                format_duration(minutes)
+                if minutes is not None
+                else "Manual estimate required"
+            ),
+            "Source": result["source"],
+            "Confidence": (
+                result["confidence"] if minutes is not None else "N/A"
+            ),
+        })
+
+    st.dataframe(
+        pd.DataFrame(rows),
+        hide_index=True,
+        width="stretch",
+    )
+
+
 def settings_page():
 
-    import os
     from zoneinfo import available_timezones
-
-    from openai import OpenAI
 
     from services.calendar_service import (
         CREDENTIALS_FILE,
@@ -3622,62 +4061,75 @@ def settings_page():
                 "for outstanding assignments."
             )
 
-            environment_key_available = bool(
-                os.getenv("OPENAI_API_KEY")
-            )
+            estimator = WorkloadEstimator()
 
-            if environment_key_available:
+            if estimator.is_ai_available():
 
                 st.markdown(
                     ":green[:material/check_circle: "
                     "API key configured]"
                 )
 
-                api_key = ""
-
             else:
 
+                # Streamlit removes widget state when the Settings page is hidden.
+                key_field = "settings_gemini_api_key"
+                if key_field not in st.session_state:
+                    st.session_state[key_field] = st.session_state.get(
+                        "gemini_session_key", ""
+                    )
+
+                def remember_gemini_key():
+                    """Keep the masked input in this session and require fresh consent."""
+
+                    value = st.session_state[key_field].strip()
+                    if value:
+                        st.session_state["gemini_session_key"] = value
+                    else:
+                        st.session_state.pop("gemini_session_key", None)
+                    st.session_state[f"ai_consent_{revision}"] = False
+
                 api_key = st.text_input(
-                    "OpenAI API Key (Optional)",
+                    "Google Gemini API Key (Optional)",
                     type="password",
                     placeholder="Enter an API key",
-                    key="settings_ai_api_key",
+                    key=key_field,
+                    on_change=remember_gemini_key,
                     help=(
-                        "The key is used for this application "
-                        "session and is not saved to disk "
-                        "by Pathfinder."
+                        "Pathfinder keeps this key in memory for this session "
+                        "only. Clear the field to forget it."
                     ),
                 )
 
-                st.caption(
-                    "Without an API key, Pathfinder can "
-                    "still extract explicit duration hints "
-                    "from assignment titles."
-                )
-
-            provider_available = (
-                environment_key_available
-                or bool(api_key.strip())
-            )
+                if api_key.strip():
+                    estimator = WorkloadEstimator(api_key=api_key)
+                else:
+                    st.caption(
+                        "Without an API key, Pathfinder can still extract "
+                        "duration hints from assignment titles. "
+                        "[Get a Gemini API key in Google AI Studio]"
+                        "(https://aistudio.google.com/apikey)"
+                    )
 
             allow_external = False
 
-            if provider_available:
+            if estimator.is_ai_available():
 
                 allow_external = st.checkbox(
-                    "Allow AI to analyze assignment content",
+                    "Allow Google Gemini to analyze assignment content",
                     value=False,
                     key=f"ai_consent_{revision}",
                     help=(
-                        "Assignment titles and descriptions "
-                        "may be sent to the AI provider."
+                        "Pathfinder sends titles, categories and cleaned "
+                        "descriptions for assignments without duration hints."
                     ),
                 )
 
                 st.caption(
-                    "Only authorize content you are "
-                    "permitted to share. API usage may "
-                    "incur charges."
+                    "Google may use free-tier content to improve its "
+                    "products, and people may review it. Only share "
+                    "non-sensitive content you have permission to send. "
+                    "Paid projects may incur charges."
                 )
 
             st.divider()
@@ -3687,6 +4139,29 @@ def settings_page():
             estimation_end = (
                 TODAY + timedelta(days=30)
             )
+
+            def request_estimates():
+                """Run estimation once before refreshing the assignment count."""
+
+                st.session_state["request_estimates"] = True
+
+            results = None
+
+            if st.session_state.pop("request_estimates", False):
+
+                try:
+                    with st.spinner("Estimating assignment workloads..."):
+                        results = estimator.estimate_pending(
+                            assignment_service,
+                            allow_external=allow_external,
+                            end_date=estimation_end,
+                        )
+
+                except Exception:  # noqa: BLE001
+                    st.error(
+                        "Automatic estimation could not be completed. "
+                        "Your existing estimates have been retained."
+                    )
 
             pending = (
                 assignment_service.get_pending_assignments(
@@ -3714,95 +4189,21 @@ def settings_page():
                 "unfinished overdue assignments."
             )
 
-            if st.button(
+            st.button(
                 "Generate Workload Estimates",
+                key="generate_workload_estimates",
                 type="primary",
                 icon=":material/auto_awesome:",
                 disabled=not eligible,
-            ):
+                on_click=request_estimates,
+            )
 
-                try:
-
-                    with st.spinner(
-                        "Estimating assignment workloads..."
-                    ):
-
-                        client = None
-
-                        if allow_external and api_key.strip():
-
-                            client = OpenAI(
-                                api_key=api_key.strip(),
-                                timeout=30.0,
-                                max_retries=1,
-                            )
-
-                        estimator = WorkloadEstimator(
-                            client=client
-                        )
-
-                        results = estimator.estimate_pending(
-                            assignment_service,
-                            allow_external=allow_external,
-                            end_date=estimation_end,
-                        )
-
-                    successful = sum(
-                        result["estimated_minutes"]
-                        is not None
-                        for result in results
-                    )
-
-                    unsuccessful = (
-                        len(results) - successful
-                    )
-
-                    st.success(
-                        f"{successful} workload "
-                        "estimates generated."
-                    )
-
-                    if unsuccessful:
-
-                        st.warning(
-                            f"{unsuccessful} assignments "
-                            "still require manual estimates."
-                        )
-
-                    rows = []
-
-                    for result in results:
-
-                        minutes = result[
-                            "estimated_minutes"
-                        ]
-
-                        rows.append({
-                            "Assignment": result["title"],
-                            "Estimated Workload": (
-                                format_duration(minutes)
-                                if minutes is not None
-                                else "Manual estimate required"
-                            ),
-                            "Source": result["source"],
-                            "Confidence": result["confidence"],
-                        })
-
-                    if rows:
-
-                        st.dataframe(
-                            pd.DataFrame(rows),
-                            hide_index=True,
-                            width="stretch",
-                        )
-
-                except Exception:  # noqa: BLE001
-
-                    st.error(
-                        "Automatic estimation could not "
-                        "be completed. Your existing "
-                        "estimates have been retained."
-                    )
+            if results:
+                display_estimation_results(
+                    results,
+                    estimator,
+                    allow_external,
+                )
 
             st.button(
                 "View Assignments",
@@ -4105,6 +4506,7 @@ navigation = {
     "Dashboard": ":material/dashboard:",
     "Courses & Exams": ":material/school:",
     "Study Planner": ":material/calendar_month:",
+    "Focus Mode": ":material/timer:",
     "Decision Analysis": ":material/psychology:",
     "Simulation Lab": ":material/science:",
     "Assignments": ":material/assignment:",
@@ -4124,6 +4526,13 @@ with st.sidebar:
     st.title("🧭 Pathfinder")
 
     st.caption("Intelligent Academic Planning")
+
+    active_timer = st.session_state.get("focus_timer")
+    if active_timer is not None and st.session_state.active_page != "Focus Mode":
+        if active_timer.status == "Running":
+            live_sidebar_timer(active_timer)
+        else:
+            sidebar_timer(active_timer)
 
     st.divider()
 
@@ -4178,6 +4587,7 @@ PAGES = {
     "Dashboard": dashboard_page,
     "Courses & Exams": courses_page,
     "Study Planner": study_planner_page,
+    "Focus Mode": focus_mode_page,
     "Decision Analysis": decision_analysis_page,
     "Simulation Lab": simulation_page,
     "Assignments": assignments_page,

@@ -353,6 +353,41 @@ class AssignmentService:
             excluded=excluded,
         )
 
+    def bulk_update_status(self, assignment_ids, field, value):
+        """Validate the entire selection and save changed statuses together."""
+
+        if field not in ("completed", "excluded") or not isinstance(value, bool):
+            raise ValueError("Invalid assignment status")
+
+        if isinstance(assignment_ids, str):
+            raise ValueError("Expected a collection of assignment IDs")
+
+        selected = set(assignment_ids)
+
+        if not selected:
+            raise ValueError("Select at least one assignment")
+
+        assignments = self.load_assignments()
+        targets = [
+            assignment for assignment in assignments
+            if assignment["active"] and assignment["id"] in selected
+        ]
+
+        if {item["id"] for item in targets} != selected:
+            raise ValueError("Some selected assignments are no longer available")
+
+        changed = 0
+
+        for assignment in targets:
+            if assignment[field] != value:
+                assignment[field] = value
+                changed += 1
+
+        if changed:
+            self.save_assignments(assignments)
+
+        return changed
+
     # Calculate the remaining assignment workload
     def get_remaining_minutes(self, assignment, mode=None):
 

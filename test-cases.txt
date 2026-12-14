@@ -305,34 +305,100 @@ Tests local duration extraction, consent requirements, manual fallbacks,
 and validation of mocked AI estimates. Live AI requests are not tested.
 
 
+Test Case 17 - Difficulty, utility and calendar events
+
+Use tests/test_integration.py with all three mastery values at 60%, four
+days to the exam, Medium stress, a 09:00-17:00 UTC day, a busy interval
+from 12:00 to 14:00 and one hour of buffer time. No homework is included.
+
+Expected result:
+- Easy, Hard, Hard selects Review with utility 54.60 and 60 minutes.
+- Hard, Hard, Hard selects Intensive with utility 50.05 and 300 minutes.
+- Mock calendar insertions total the selected duration and avoid busy time.
+- The Streamlit course editor and Decision Analysis show the same switch.
+
+
+Test Case 18 - Exhaustive inference
+
+Use all combinations of the six evidence variables in tests/test_inference.py.
+Compare variable elimination to direct summation over the readiness states.
+
+Expected result:
+- All 648 action predictions and utility values agree within pytest.approx
+  tolerance. The winning action always maximizes utility.
+- Across 216 inputs there are 99 Intensive, 78 Review and 39 Rest decisions.
+
+
+Test Case 19 - Bulk assignment editing
+
+Use the synthetic events and isolated storage in tests/test_assignment_service.py.
+
+Expected result:
+- Only selected active rows change. Invalid batches leave the collection intact.
+- Changing a filter clears selection. The count updates after each action.
+- Reversing a status preserves estimates and progress across Canvas sync.
+
+
+Test Case 20 - Focus Mode and planner navigation
+
+Use the simulated clock and temporary course in tests/test_focus_timer.py.
+
+Expected result:
+- Paused time is excluded. The clock stops at zero and resets on request.
+- Both planner views open the chosen study block with the correct duration.
+- Returning restores saved plans until course, workload or availability changes.
+- Completing a timer leaves course mastery and study history unchanged.
+
+
+Test Case 21 - Gemini and session privacy
+
+Use synthetic assignments and a mocked provider in tests/test_workload_estimator.py.
+
+Expected result:
+- The optional key survives navigation in memory and can be cleared.
+- Changing the key resets consent. The provider receives no request without consent.
+- Quota, access and connection failures do not expose provider error details.
+- Local hints remain usable. A successful batch immediately updates the count.
+
+
+Acceptance criteria and test data
+
+Run python -m pytest tests/ -q in the project directory. An exit code of 0
+with every test passing and no skipped cases is the release criterion.
+The executable cases, parameter sets, synthetic calendar data, simulated
+clocks and mocked API results are included in tests/test_*.py. The three
+fictional student profiles are in simulation/profiles.py. No private feed,
+access credentials, student records or external dataset are needed.
+
+
 Test Execution Results
 
 Command: python -m pytest tests/ -v
 
 - test_bayesian_network.py: 13 passed
-- test_inference.py: 18 passed
+- test_inference.py: 19 passed
 - test_utility.py: 24 passed
 - test_study_planner.py: 23 passed
 - test_data_service.py: 18 passed
 - test_simulation.py: 24 passed
 - test_canvas_service.py: 19 passed
 - test_settings_service.py: 22 passed
-- test_assignment_service.py: 26 passed
+- test_assignment_service.py: 41 passed
 - test_scheduler.py: 14 passed
 - test_multi_day_scheduler.py: 24 passed
 - test_calendar_service.py: 26 passed
 - test_calendar_publishing.py: 18 passed
-- test_integration.py: 7 passed
-- test_workload_estimator.py: 12 passed
+- test_integration.py: 10 passed
+- test_workload_estimator.py: 32 passed
+- test_focus_timer.py: 26 passed
 
-Tests executed: 288
-Tests passed: 288
+Tests executed: 353
+Tests passed: 353
 Tests failed: 0
 
-Result: PASS - All tests passed in my virtual environment.
+Result: PASS in an isolated Python 3.13 environment.
 
-The automated tests use fictional data, temporary directories, and mocked
-external API responses. Canvas and Google Calendar connections were also
-checked manually. The tests verify the implementation of the Bayesian model,
-not the accuracy of its predictions for real students. Live AI workload
-estimation has not yet been fully verified.
+The automated tests use mocked external API responses. The project also
+has prior manual checks of Canvas and Google Calendar connections and a
+live Gemini run that returned two estimates. These checks do not measure
+predictive accuracy for real students.

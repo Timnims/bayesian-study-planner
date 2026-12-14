@@ -1,8 +1,21 @@
 # Pathfinder - Bayesian Inference Tests
 
+from collections import Counter
+from itertools import product
+
 import pytest
 
-from model.inference import StudyInference
+from model.bayesian_network import (
+    EXAM_STRESS_MODIFIER,
+    EXAM_SUCCESS_TABLE,
+    EXAM_TIME_MODIFIER,
+    FUTURE_STRESS_TABLE,
+    READINESS_TABLE,
+    STATES,
+    STRESS_TIME_MODIFIER,
+)
+from model.inference import EVIDENCE_VARIABLES, StudyInference
+from model.utility import StudyDecisionEngine
 
 
 # Create a fresh inference engine
@@ -279,3 +292,40 @@ def test_current_stress(inference, evidence):
         low["pass_probability"]
         > high["pass_probability"]
     )
+
+
+def test_full_evidence_grid():
+    """Compare variable elimination with direct summation for every input state."""
+
+    engine = StudyDecisionEngine()
+    decisions = Counter()
+    for values in product(*(STATES[name] for name in EVIDENCE_VARIABLES)):
+        evidence = dict(zip(EVIDENCE_VARIABLES, values))
+        hard = values[:3].count("Hard")
+        mastery, days, stress = values[3:]
+        readiness = READINESS_TABLE[mastery][hard]
+        result = engine.analyze_student(evidence)
+        assert result["readiness"] == pytest.approx(
+            dict(zip(STATES["Readiness"], readiness))
+        )
+
+        utilities = {}
+        for action in STATES["StudyAction"]:
+            expected_pass = sum(
+                weight * EXAM_SUCCESS_TABLE[state][action]
+                for state, weight in zip(STATES["Readiness"], readiness)
+            ) + EXAM_TIME_MODIFIER[days] + EXAM_STRESS_MODIFIER[stress]
+            expected_stress = (
+                FUTURE_STRESS_TABLE[stress][action] + STRESS_TIME_MODIFIER[days]
+            )
+            utilities[action] = 100 * expected_pass - 35 * expected_stress
+            row = next(item for item in result["actions"] if item["action"] == action)
+            assert row["pass_probability"] == pytest.approx(expected_pass)
+            assert row["high_stress_probability"] == pytest.approx(expected_stress)
+            assert row["expected_utility"] == pytest.approx(utilities[action])
+
+        winner = result["recommended_action"]["action"]
+        assert utilities[winner] == pytest.approx(max(utilities.values()))
+        decisions[winner] += 1
+
+    assert decisions == {"Intensive": 99, "Review": 78, "Rest": 39}

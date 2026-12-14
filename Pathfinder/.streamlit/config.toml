@@ -1,0 +1,39 @@
+[theme]
+
+base = "dark"
+
+primaryColor = "#3B82F6"
+backgroundColor = "#0E1420"
+secondaryBackgroundColor = "#1B2638"
+textColor = "#F1F5F9"
+
+font = "sans-serif"
+baseFontSize = 19
+baseFontWeight = 400
+
+headingFontSizes = ["2.4rem", "1.9rem", "1.5rem"]
+metricValueFontSize = "2rem"
+metricValueFontWeight = 600
+
+baseRadius = "0.6rem"
+showWidgetBorder = true
+
+chartCategoricalColors = [
+    "#3B82F6",
+    "#60A5FA",
+    "#34D399",
+    "#A78BFA",
+    "#FBBF24",
+    "#F87171"
+]
+
+[theme.sidebar]
+
+backgroundColor = "#111827"
+secondaryBackgroundColor = "#1E293B"
+textColor = "#CBD5E1"
+primaryColor = "#3B82F6"
+
+[client]
+
+toolbarMode = "minimal"

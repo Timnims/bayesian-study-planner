@@ -101,7 +101,50 @@ The model assumes that:
 - Well-prepared students may benefit more from review or rest than
   additional intensive studying.
 
-The probability tables are defined in `model/bayesian_network.py`.
+The probability tables are defined in [the Bayesian model](../model/bayesian_network.py).
+Each difficulty has a 50/50 prior. Mastery, days remaining and stress
+each have prior probabilities 0.30, 0.40 and 0.30 in the state order
+above. These priors mildly favour the middle category. The action
+prior is uniform. All seven roots are supplied as evidence for each
+action comparison, so their priors cancel when conditioning.
+
+Readiness depends on the number of Hard concepts and the mastery band.
+All concepts have the same influence on readiness. For Medium mastery,
+the rows used in the controlled demonstration are as follows.
+
+| Hard concepts | Poor | Moderate | Good |
+|---:|---:|---:|---:|
+| 0 | 0.10 | 0.45 | 0.45 |
+| 1 | 0.15 | 0.55 | 0.30 |
+| 2 | 0.20 | 0.65 | 0.15 |
+| 3 | 0.35 | 0.55 | 0.10 |
+
+The first three numeric columns below give baseline pass probabilities
+by readiness. The last three give baseline high-stress probabilities
+by current stress. Each binary outcome's alternative has probability
+one minus its adjusted probability.
+
+| Action | Poor | Moderate | Good | Low stress | Medium stress | High stress |
+|---|---:|---:|---:|---:|---:|---:|
+| Intensive | 0.70 | 0.84 | 0.96 | 0.45 | 0.75 | 0.95 |
+| Review | 0.40 | 0.75 | 0.94 | 0.15 | 0.35 | 0.65 |
+| Rest | 0.22 | 0.53 | 0.91 | 0.05 | 0.12 | 0.25 |
+
+The pass benefit of Intensive over Review shrinks from 30 percentage
+points for Poor readiness to 2 for Good readiness. This encodes diminishing
+returns. The stress table assigns longer study a higher cost. Medium and
+High current stress subtract 0.04 and 0.10 from the pass probability
+respectively. Low stress makes no adjustment.
+
+| Time band | Change to pass probability | Change to high-stress probability |
+|---|---:|---:|
+| Urgent | −0.08 | +0.04 |
+| Soon | 0 | 0 |
+| Far | +0.03 | −0.03 |
+
+The time modifiers encode lower preparation and greater pressure near
+the exam. They are additive and identical across actions. They shift
+the reported risk and utility values without changing the action ranking.
 
 These probabilities are illustrative assumptions rather than
 parameters learned from real student performance data.
@@ -120,6 +163,13 @@ Given student evidence, the inference engine calculates:
 
 Each study action is evaluated separately by conditioning the
 network on that action.
+
+For observed evidence `e` and candidate action `a`, the queries are
+`P(Readiness | e)`, `P(ExamSuccess | e, StudyAction=a)` and
+`P(FutureStress | e, StudyAction=a)`. Readiness is hidden when querying
+exam success. Variable elimination sums over its three possible states.
+The two outcome marginals suffice because utility adds a reward for
+passing and a penalty for high stress.
 
 The inference implementation is located in `model/inference.py`.
 
@@ -208,6 +258,14 @@ method to ensure the total allocated time matches the selected
 study duration.
 
 The study planner is implemented in `services/study_planner.py`.
+
+### Focus Mode
+
+Focus Mode can use a concept and duration from the daily plan or
+from a scheduled study block. The countdown in `services/focus_timer.py`
+measures elapsed time with a monotonic clock and excludes paused time.
+The timer belongs to the current Streamlit session. Its completion
+does not change the course's mastery values or the Bayesian model.
 
 ## 8. Workload-Aware Decision-Making
 
@@ -359,10 +417,12 @@ Testing covers:
 - Multi-day scheduling and conflict detection.
 - Student simulation and reproducibility.
 - Data persistence and application settings.
+- Bulk assignment updates and their effect on remaining workload.
 - Calendar integration and publishing.
 - AI workload estimation using mocked API responses.
+- Focus timer transitions, planner shortcuts and navigation during a session.
 
-The project currently contains 288 passing automated tests.
+The project currently contains 353 passing automated tests.
 
 ## 13. Limitations
 

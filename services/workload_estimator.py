@@ -10,11 +10,12 @@ import os
 import re
 from html import unescape
 
-from openai import OpenAI, OpenAIError
+import httpx2
+from google import genai
+from google.genai import errors, types
 
 # Workload estimation configuration
-# Live API compatibility has not yet been verified
-DEFAULT_MODEL = "gpt-6.1-terra"
+DEFAULT_MODEL = "gemini-3.1-flash-lite"
 
 MAX_ESTIMATE_MINUTES = 6000
 MAX_DESCRIPTION_LENGTH = 6000
@@ -211,9 +212,12 @@ class WorkloadEstimator:
     """
 
     # Initialize the estimator
-    def __init__(self, client=None, model=None):
+    def __init__(self, client=None, model=None, api_key=None):
 
         self.client = client
+        self.api_key = (api_key or os.getenv("GEMINI_API_KEY", "")).strip()
+        self.rate_limited = False
+        self.provider_error = None
 
         self.model = model or os.getenv(
             "PATHFINDER_AI_MODEL",
@@ -223,19 +227,20 @@ class WorkloadEstimator:
     # Check whether an AI provider is configured
     def is_ai_available(self):
 
-        return (
-            self.client is not None
-            or bool(os.getenv("OPENAI_API_KEY"))
-        )
+        return self.client is not None or bool(self.api_key)
 
-    # Initialize the API client only when needed
+    # Initialize the Gemini client only after consent
     def get_client(self):
 
         if self.client is None:
 
-            self.client = OpenAI(
-                timeout=30.0,
-                max_retries=1,
+            self.client = genai.Client(
+                api_key=self.api_key,
+                vertexai=False,
+                http_options=types.HttpOptions(
+                    timeout=30000,
+                    retry_options=types.HttpRetryOptions(attempts=1),
+                ),
             )
 
         return self.client
@@ -255,26 +260,18 @@ class WorkloadEstimator:
 
         client = self.get_client()
 
-        response = client.responses.create(
+        response = client.models.generate_content(
             model=self.model,
-            instructions=ESTIMATION_PROMPT,
-            input=json.dumps(assignment_data),
-            store=False,
-            reasoning={
-                "effort": "low"
-            },
-            max_output_tokens=2000,
-            text={
-                "format": {
-                    "type": "json_schema",
-                    "name": "workload_estimate",
-                    "strict": True,
-                    "schema": ESTIMATE_SCHEMA,
-                }
-            },
+            contents=json.dumps(assignment_data),
+            config=types.GenerateContentConfig(
+                system_instruction=ESTIMATION_PROMPT,
+                max_output_tokens=2000,
+                response_mime_type="application/json",
+                response_json_schema=ESTIMATE_SCHEMA,
+            ),
         )
 
-        result = json.loads(response.output_text)
+        result = json.loads(response.text)
 
         result = validate_estimate(result)
 
@@ -328,6 +325,12 @@ class WorkloadEstimator:
                 "No AI provider has been configured."
             )
 
+        if self.rate_limited:
+            return manual_result("Gemini quota reached. Try again later.")
+
+        if self.provider_error:
+            return manual_result(self.provider_error)
+
         try:
 
             result = self.request_ai_estimate(assignment)
@@ -347,16 +350,35 @@ class WorkloadEstimator:
 
             return result
 
-        except (
-            OpenAIError,
-            ValueError,
-            TypeError,
-        ):
+        except errors.APIError as error:
 
-            # Do not expose private request data or API keys
+            if error.code == 429:
+                self.rate_limited = True
+                return manual_result("Gemini quota reached. Try again later.")
+
+            # Only show fixed messages because the provider may echo request data.
+            if error.code in (401, 403):
+                self.provider_error = (
+                    "Gemini denied access. Check your API key and project permissions."
+                )
+            elif error.code in (400, 404):
+                self.provider_error = (
+                    "Gemini rejected the request. Check your API key and model name."
+                )
+            else:
+                self.provider_error = "Gemini is unavailable. Try again later."
+
+            return manual_result(self.provider_error)
+
+        except (httpx2.RequestError, TimeoutError):
+            self.provider_error = (
+                "Could not reach Gemini. Check your connection and try again."
+            )
+            return manual_result(self.provider_error)
+
+        except (ValueError, TypeError):
             return manual_result(
-                "AI estimation failed. "
-                "Please enter a manual duration."
+                "Gemini returned an unusable estimate. Enter a manual duration."
             )
 
     def estimate_pending(
@@ -384,6 +406,9 @@ class WorkloadEstimator:
             )
         )
 
+        # Retry the provider on a new batch while preserving local hints on failure.
+        self.rate_limited = False
+        self.provider_error = None
         results = []
 
         for assignment in assignments:

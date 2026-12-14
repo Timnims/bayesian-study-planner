@@ -18,10 +18,14 @@ client_secret*.json
 .streamlit/secrets.toml
 
 # Private application data
+data/courses.json
 data/settings.json
 data/assignments.json
 data/assignment_history.json
 data/study_history.json
+
+# Local hand-in archive
+Pathfinder-submission.zip
 
 # Operating system and editor
 .DS_Store
